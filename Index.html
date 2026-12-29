@@ -1,0 +1,100 @@
+<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Timer do speedcubingu</title>
+<style>
+:root{--bg:#e9eef2;--fg:#14222e;--card:#fff;--ac:#1259c3;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#111a22;--fg:#e4ecf2;--card:#1b2732;--ac:#6aa9ff;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,select{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--ac);border-radius:8px;padding:8px 12px}
+#scr{font:600 1.25rem/1.6 ui-monospace,monospace;text-align:center;margin:18px 0}
+#pad{height:34vh;display:flex;align-items:center;justify-content:center;font-size:clamp(3.5rem,18vw,7rem);font-variant-numeric:tabular-nums;user-select:none;-webkit-user-select:none;touch-action:none;background:var(--card);border-radius:16px}
+#pad.hold{color:#d33}#pad.ready{color:#1a9a4a}
+table{width:100%;border-collapse:collapse}td{padding:4px;border-bottom:1px solid #8884}
+pre{font-size:11px;white-space:pre-wrap;word-break:break-all}
+</style></head><body><main>
+<div class="row"><select id="ev"><option>3x3</option><option>2x2</option><option>4x4</option><option>5x5</option><option>Pyraminx</option><option>Skewb</option></select>
+<label><input type="checkbox" id="insp"> inspekcja 15 s</label><button id="bt">Połącz QiYi Timer</button><span id="st"></span></div>
+<div id="scr"></div>
+<div id="pad">0.00</div>
+<p class="row"><button id="next">Nowy scramble</button><button id="p2">+2</button><button id="dnf">DNF</button><button id="del">Usuń ostatni</button><button id="clr">Wyczyść sesję</button></p>
+<p id="stats"></p><table id="list"></table>
+<details><summary>Dziennik Bluetooth</summary><pre id="log"></pre></details>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/aes-js@3.1.2/index.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let db={};try{db=JSON.parse(localStorage.getItem('cube')||'{}')}catch(e){}
+const solves=()=>db[$('ev').value]||(db[$('ev').value]=[]);
+const save=()=>{try{localStorage.setItem('cube',JSON.stringify(db))}catch(e){}};
+/* scramble: losowe ruchy */
+const rnd=a=>a[Math.random()*a.length|0];
+function moves(faces,axis,n,suf){let out=[],lastAx=-1,used=[];while(out.length<n){let i=Math.random()*faces.length|0,ax=axis[i];if(ax!==lastAx)used=[];if(used.includes(i))continue;used.push(i);lastAx=ax;out.push(faces[i]+rnd(suf))}return out.join(' ')}
+function scramble(){const e=$('ev').value,s=['',"'",'2'];let t;
+if(e==='3x3')t=moves([...'UDRLFB'],[0,0,1,1,2,2],20,s);
+else if(e==='2x2')t=moves([...'URF'],[0,1,2],10,s);
+else if(e==='4x4')t=moves(['U','D','R','L','F','B','Uw','Rw','Fw'],[0,0,1,1,2,2,0,1,2],44,s);
+else if(e==='5x5')t=moves(['U','D','R','L','F','B','Uw','Dw','Rw','Lw','Fw','Bw'],[0,0,1,1,2,2,0,0,1,1,2,2],60,s);
+else{t=moves([...'URLB'],[0,1,2,3],9,['',"'"]);if(e==='Pyraminx')t+=' '+[...'urlb'].filter(()=>Math.random()<.67).map(x=>x+rnd(['',"'"])).join(' ')}
+$('scr').textContent=t}
+/* wyniki */
+const val=s=>s.p===-1?Infinity:s.t+(s.p||0);
+const fmt=ms=>{if(ms===Infinity)return'DNF';let c=Math.floor(ms/10),m=c/6000|0,x=((c%6000)/100).toFixed(2);return m?m+':'+x.padStart(5,'0'):x};
+function avg(a,n){if(a.length<n)return'-';const v=a.slice(-n).map(val).sort((x,y)=>x-y),k=Math.ceil(n*.05),m=v.slice(k,n-k);return fmt(m.reduce((x,y)=>x+y,0)/m.length)}
+function render(){const a=solves();const best=a.length?fmt(Math.min(...a.map(val))):'-';
+$('stats').textContent=`Ułożenia: ${a.length} | Najlepszy: ${best} | ao5: ${avg(a,5)} | ao12: ${avg(a,12)} | ao100: ${avg(a,100)}`;
+$('list').innerHTML='';a.map((s,i)=>[s,i]).reverse().slice(0,100).forEach(([s,i])=>{const r=$('list').insertRow();[i+1,fmt(val(s))+(s.p===2000?' (+2)':''),s.s].forEach(x=>r.insertCell().textContent=x)})}
+function add(t,p){solves().push({t,p:p||0,s:$('scr').textContent});save();render();scramble()}
+/* timer: spacja / dotyk */
+let state='idle',t0,hold,raf,iStart,pen=0,hw=false;
+const show=x=>$('pad').textContent=x, cls=c=>$('pad').className=c;
+function tick(){if(state==='run'){show(fmt(performance.now()-t0))}else if(iStart){const e=(performance.now()-iStart)/1000;pen=e>17?-1:e>15?2000:0;show(pen===-1?'DNF':pen?'+2':Math.ceil(15-e))}else return;raf=requestAnimationFrame(tick)}
+function down(){if(hw)return;if(state==='run'){cancelAnimationFrame(raf);const t=performance.now()-t0;state='stopped';show(fmt(t));add(t,pen);pen=0;return}
+if(state!=='idle'||($('insp').checked&&!iStart))return;state='hold';cls('hold');hold=setTimeout(()=>{state='ready';cls('ready')},300)}
+function up(){if(hw)return;if(state==='stopped'){state='idle';return}clearTimeout(hold);cls('');
+if(state==='ready'){cancelAnimationFrame(raf);iStart=0;state='run';t0=performance.now();tick()}
+else{const was=state;if(state==='hold')state='idle';if(was==='idle'&&$('insp').checked&&!iStart){iStart=performance.now();tick()}}}
+addEventListener('keydown',e=>{if(e.code==='Space'||state==='run'){e.preventDefault();if(!e.repeat)down()}});
+addEventListener('keyup',e=>{if(e.code==='Space'||state==='stopped'){e.preventDefault();up()}});
+$('pad').onpointerdown=down;$('pad').onpointerup=up;$('pad').onpointercancel=()=>{clearTimeout(hold);cls('');if(state!=='run')state='idle'};
+const last=f=>{const a=solves();if(a.length){f(a);save();render()}};
+$('p2').onclick=()=>last(a=>{const s=a.at(-1);s.p=s.p===2000?0:2000});
+$('dnf').onclick=()=>last(a=>{const s=a.at(-1);s.p=s.p===-1?0:-1});
+$('del').onclick=()=>last(a=>a.pop());
+let armed;$('clr').onclick=()=>{if(!armed){armed=1;$('clr').textContent='Kliknij ponownie';setTimeout(()=>{armed=0;$('clr').textContent='Wyczyść sesję'},3000);return}db[$('ev').value]=[];save();render()};
+$('next').onclick=scramble;$('ev').onchange=()=>{scramble();render()};
+document.querySelectorAll('button,select,input').forEach(b=>b.addEventListener('click',()=>{if(b.tagName!=='SELECT')b.blur()}));
+/* QiYi przez Web Bluetooth */
+const U=n=>`0000000${n}-0000-1001-8001-00805f9b07d0`;
+const log=m=>$('log').textContent=(m+'\n'+$('log').textContent).slice(0,4000);
+const hex=a=>[...a].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+const crc=a=>{let c=0xffff;for(const b of a){c^=b;for(let i=0;i<8;i++)c=c&1?(c>>1)^0xA001:c>>1}return c};
+const u32=n=>[n>>>24,n>>>16&255,n>>>8&255,n&255];
+let wr,sn=0,buf=[],need=0,prev=0,q=Promise.resolve();
+const aes=()=>new aesjs.ModeOfOperation.ecb(new Uint8Array(16).fill(0x77));
+function send(ack,cmd,data){let m=[...u32(++sn),...u32(ack),cmd>>8,cmd&255,data.length>>8,data.length&255,...data];const c=crc(m);m.push(c>>8,c&255);while(m.length%16)m.push(0);
+const e=aes().encrypt(new Uint8Array(m));
+for(let i=0;i<e.length;i+=16){const p=new Uint8Array([...(i?[i/16]:[0,e.length+2,0x40,0]),...e.slice(i,i+16)]);q=q.then(()=>wr.writeValueWithoutResponse(p)).catch(x=>log('Błąd zapisu: '+x.message))}}
+function recv(ev){const v=new Uint8Array(ev.target.value.buffer);const h=v.length%16;if(v[0]===0){buf=[];need=v[1]}buf.push(...v.slice(h));
+if(buf.length<need-2||buf.length%16)return;const d=aes().decrypt(new Uint8Array(buf));buf=[];
+const rsn=(d[0]<<24|d[1]<<16|d[2]<<8|d[3])>>>0,cmd=d[8]<<8|d[9],len=d[10]<<8|d[11];
+if(crc(d.slice(0,12+len))!==(d[12+len]<<8|d[13+len])){log('Zła suma CRC: '+hex(v));return}
+const x=d.slice(12,12+len);log('cmd '+cmd.toString(16)+': '+hex(x));
+if(cmd!==0x1003)return;send(rsn,0x1003,[0]);
+if(x[0]!==1||x[1]!==4)return;const s=x[4],t=(x[5]<<24|x[6]<<16|x[7]<<8|x[8])>>>0;
+if(s===3){state='run';cls('');t0=performance.now()-t;cancelAnimationFrame(raf);tick()}
+else{cancelAnimationFrame(raf);state='idle';cls(s===2?'ready':'');show(fmt(t));if(prev===3&&t>0)add(t,0)}
+prev=s}
+function off(){hw=false;state='idle';cancelAnimationFrame(raf);cls('');$('st').textContent='Rozłączono'}
+$('bt').onclick=async()=>{if(!navigator.bluetooth){$('st').textContent='Ta przeglądarka nie obsługuje Web Bluetooth. Użyj Chrome lub Edge.';return}
+try{const dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'QY-Timer'},{namePrefix:'QY-Adapter'}],optionalServices:[0xfd50]});
+const name=dev.name.trim(),tail=name.slice(-4),pre=name.startsWith('QY-Adapter')?'CC:A8':'CC:A1';
+let mac=prompt('Adres MAC timera (sprawdź, czy się zgadza):',`${pre}:00:00:${tail.slice(0,2)}:${tail.slice(2)}`);if(!mac)return;
+const bytes=mac.split(':').map(x=>parseInt(x,16));if(bytes.length!==6||bytes.some(isNaN)){$('st').textContent='Zły format MAC';return}
+dev.addEventListener('gattserverdisconnected',off);$('st').textContent='Łączenie…';
+const srv=await(await dev.gatt.connect()).getPrimaryService(0xfd50);
+wr=await srv.getCharacteristic(U(1));const rd=await srv.getCharacteristic(U(2));
+rd.addEventListener('characteristicvaluechanged',recv);await rd.startNotifications();
+sn=0;prev=0;hw=true;send(0,1,[0,0,0,0,0,0x21,0x08,0,1,5,0x5a,...bytes.reverse()]);
+$('st').textContent='Połączono: '+name}catch(e){$('st').textContent='Błąd: '+e.message;log(e.message)}};
+scramble();render();
+</script></body></html>
