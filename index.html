@@ -73,8 +73,8 @@ let wr,sn=0,buf=[],need=0,prev=0,q=Promise.resolve();
 const aes=()=>new aesjs.ModeOfOperation.ecb(new Uint8Array(16).fill(0x77));
 function send(ack,cmd,data){let m=[...u32(++sn),...u32(ack),cmd>>8,cmd&255,data.length>>8,data.length&255,...data];const c=crc(m);m.push(c>>8,c&255);while(m.length%16)m.push(0);
 const e=aes().encrypt(new Uint8Array(m));
-for(let i=0;i<e.length;i+=16){const p=new Uint8Array([...(i?[i/16]:[0,e.length+2,0x40,0]),...e.slice(i,i+16)]);q=q.then(()=>wr.writeValueWithoutResponse(p)).catch(x=>log('Błąd zapisu: '+x.message))}}
-function recv(ev){const v=new Uint8Array(ev.target.value.buffer);const h=v.length%16;if(v[0]===0){buf=[];need=v[1]}buf.push(...v.slice(h));
+for(let i=0;i<e.length;i+=16){const p=new Uint8Array([...(i?[i/16]:[0,e.length+2,0x40,0]),...e.slice(i,i+16)]);q=q.then(()=>wr.writeValueWithoutResponse(p)).then(()=>log('wysłano: '+hex(p))).catch(x=>log('Błąd zapisu: '+x.message))}}
+function recv(ev){const v=new Uint8Array(ev.target.value.buffer);log('odebrano '+v.length+' B: '+hex(v));const h=v.length%16;if(v[0]===0){buf=[];need=v[1]}buf.push(...v.slice(h));
 if(buf.length<need-2||buf.length%16)return;const d=aes().decrypt(new Uint8Array(buf));buf=[];
 const rsn=(d[0]<<24|d[1]<<16|d[2]<<8|d[3])>>>0,cmd=d[8]<<8|d[9],len=d[10]<<8|d[11];
 if(crc(d.slice(0,12+len))!==(d[12+len]<<8|d[13+len])){log('Zła suma CRC: '+hex(v));return}
@@ -94,7 +94,7 @@ dev.addEventListener('gattserverdisconnected',off);$('st').textContent='Łączen
 const srv=await(await dev.gatt.connect()).getPrimaryService(0xfd50);
 wr=await srv.getCharacteristic(U(1));const rd=await srv.getCharacteristic(U(2));
 rd.addEventListener('characteristicvaluechanged',recv);await rd.startNotifications();
-sn=0;prev=0;hw=true;send(0,1,[0,0,0,0,0,0x21,0x08,0,1,5,0x5a,...bytes.reverse()]);
+sn=0;prev=0;hw=true;log('połączono; zapis bez odpowiedzi: '+wr.properties.writeWithoutResponse+', powiadomienia: '+rd.properties.notify);send(0,1,[0,0,0,0,0,0x21,0x08,0,1,5,0x5a,...bytes.reverse()]);
 $('st').textContent='Połączono: '+name}catch(e){$('st').textContent='Błąd: '+e.message;log(e.message)}};
 scramble();render();
 </script></body></html>
